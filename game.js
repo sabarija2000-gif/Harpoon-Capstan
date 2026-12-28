@@ -1,0 +1,475 @@
+(() => {
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+
+  const modePill = document.getElementById("mode-pill");
+  const linePill = document.getElementById("line-pill");
+  const promptEl = document.getElementById("interaction-prompt");
+
+  const WORLD = {
+    width: canvas.width,
+    height: canvas.height,
+    deck: {
+      x: 170,
+      y: 95,
+      w: 620,
+      h: 390,
+      padding: 26,
+    },
+  };
+
+  const capstan = {
+    x: 480,
+    y: 290,
+    drumRadius: 28,
+    barLength: 74,
+    barCount: 4,
+    interactRadius: 112,
+    angle: 0,
+    angularVelocity: 0,
+    maxSpinSpeed: 1.9,
+    lineProgress: 0, // 0 = slack/unwound, 1 = fully wound
+    windRate: 0.22,
+  };
+
+  const player = {
+    x: 310,
+    y: 290,
+    radius: 15,
+    speed: 220,
+    facing: 0,
+    walkPhase: 0,
+    moving: false,
+    onCapstan: false,
+    grabbedBarIndex: 0,
+  };
+
+  const keys = new Set();
+  let time = 0;
+  let lastTime = performance.now();
+
+  window.addEventListener("keydown", (event) => {
+    const key = event.key.toLowerCase();
+    if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(key)) {
+      event.preventDefault();
+    }
+
+    if (!event.repeat && (key === "e" || key === " ")) {
+      toggleCapstan();
+    }
+
+    keys.add(key);
+  });
+
+  window.addEventListener("keyup", (event) => {
+    keys.delete(event.key.toLowerCase());
+  });
+
+  window.addEventListener("blur", () => {
+    keys.clear();
+  });
+
+  function getDistance(ax, ay, bx, by) {
+    return Math.hypot(bx - ax, by - ay);
+  }
+
+  function isNearCapstan() {
+    return getDistance(player.x, player.y, capstan.x, capstan.y) <= capstan.interactRadius;
+  }
+
+  function getBarTip(index) {
+    const angle = capstan.angle + (index * Math.PI * 2) / capstan.barCount;
+    return {
+      x: capstan.x + Math.cos(angle) * capstan.barLength,
+      y: capstan.y + Math.sin(angle) * capstan.barLength,
+      angle,
+    };
+  }
+
+  function toggleCapstan() {
+    if (player.onCapstan) {
+      player.onCapstan = false;
+      capstan.angularVelocity = 0;
+      return;
+    }
+
+    if (!isNearCapstan()) return;
+
+    // Latch onto whichever capstan bar tip is closest to the player.
+    let bestIndex = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < capstan.barCount; i++) {
+      const tip = getBarTip(i);
+      const dist = getDistance(player.x, player.y, tip.x, tip.y);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIndex = i;
+      }
+    }
+
+    player.onCapstan = true;
+    player.grabbedBarIndex = bestIndex;
+  }
+
+  function getMoveInput() {
+    let ix = 0;
+    let iy = 0;
+    if (keys.has("w") || keys.has("arrowup")) iy -= 1;
+    if (keys.has("s") || keys.has("arrowdown")) iy += 1;
+    if (keys.has("a") || keys.has("arrowleft")) ix -= 1;
+    if (keys.has("d") || keys.has("arrowright")) ix += 1;
+    return { ix, iy };
+  }
+
+  function clampToDeck() {
+    const { x, y, w, h, padding } = WORLD.deck;
+    const minX = x + padding;
+    const maxX = x + w - padding;
+    const minY = y + padding;
+    const maxY = y + h - padding;
+
+    player.x = Math.max(minX, Math.min(maxX, player.x));
+    player.y = Math.max(minY, Math.min(maxY, player.y));
+
+    // Keep player out of the solid capstan drum center.
+    const dx = player.x - capstan.x;
+    const dy = player.y - capstan.y;
+    const dist = Math.hypot(dx, dy);
+    const minDist = capstan.drumRadius + player.radius + 4;
+    if (dist < minDist && dist > 0.001) {
+      player.x = capstan.x + (dx / dist) * minDist;
+      player.y = capstan.y + (dy / dist) * minDist;
+    }
+  }
+
+  function update(dt) {
+    time += dt;
+    const { ix, iy } = getMoveInput();
+
+    if (player.onCapstan) {
+      // Right/Down winds clockwise; Left/Up unwinds counter-clockwise.
+      let turnInput = 0;
+      if (keys.has("d") || keys.has("arrowright") || keys.has("w") || keys.has("arrowup")) {
+        turnInput += 1;
+      }
+      if (keys.has("a") || keys.has("arrowleft") || keys.has("s") || keys.has("arrowdown")) {
+        turnInput -= 1;
+      }
+
+      const targetSpeed = turnInput * capstan.maxSpinSpeed;
+      capstan.angularVelocity += (targetSpeed - capstan.angularVelocity) * Math.min(1, dt * 8);
+
+      // Prevent winding past 100% or unwinding below 0%.
+      if (capstan.lineProgress >= 1 && capstan.angularVelocity > 0) {
+        capstan.angularVelocity = 0;
+      }
+      if (capstan.lineProgress <= 0 && capstan.angularVelocity < 0) {
+        capstan.angularVelocity = 0;
+      }
+
+      const deltaAngle = capstan.angularVelocity * dt;
+      capstan.angle += deltaAngle;
+      capstan.lineProgress = Math.max(
+        0,
+        Math.min(1, capstan.lineProgress + (deltaAngle / (Math.PI * 2)) * capstan.windRate * 3.2)
+      );
+
+      // Move player along with the grabbed bar tip.
+      const tip = getBarTip(player.grabbedBarIndex);
+      player.x = tip.x;
+      player.y = tip.y;
+      player.facing = Math.atan2(capstan.y - player.y, capstan.x - player.x);
+      player.moving = Math.abs(capstan.angularVelocity) > 0.08;
+      if (player.moving) {
+        player.walkPhase += dt * Math.abs(capstan.angularVelocity) * 6;
+      }
+    } else {
+      capstan.angularVelocity *= Math.max(0, 1 - dt * 10);
+
+      const len = Math.hypot(ix, iy);
+      if (len > 0) {
+        const nx = ix / len;
+        const ny = iy / len;
+        player.x += nx * player.speed * dt;
+        player.y += ny * player.speed * dt;
+        player.facing = Math.atan2(ny, nx);
+        player.moving = true;
+        player.walkPhase += dt * 11;
+      } else {
+        player.moving = false;
+      }
+
+      clampToDeck();
+    }
+
+    updateHud();
+  }
+
+  function updateHud() {
+    const pct = Math.round(capstan.lineProgress * 100);
+    linePill.innerHTML = `Line: <strong>${pct}%</strong>`;
+
+    if (player.onCapstan) {
+      modePill.innerHTML = `Mode: <strong>Capstan Engaged</strong>`;
+      promptEl.hidden = false;
+      promptEl.innerHTML = `Press <kbd>E</kbd> to release &middot; <kbd>A</kbd>/<kbd>D</kbd> to turn`;
+    } else if (isNearCapstan()) {
+      modePill.innerHTML = `Mode: <strong>Free Move</strong>`;
+      promptEl.hidden = false;
+      promptEl.innerHTML = `Press <kbd>E</kbd> to grab capstan`;
+    } else {
+      modePill.innerHTML = `Mode: <strong>Free Move</strong>`;
+      promptEl.hidden = true;
+    }
+  }
+
+  function drawWater() {
+    const grad = ctx.createLinearGradient(0, 0, 0, WORLD.height);
+    grad.addColorStop(0, "#0f4260");
+    grad.addColorStop(0.5, "#0d3954");
+    grad.addColorStop(1, "#0a2c42");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, WORLD.width, WORLD.height);
+
+    ctx.strokeStyle = "rgba(173, 224, 245, 0.12)";
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 14; i++) {
+      const y = (i * 46 + time * 10) % (WORLD.height + 40) - 20;
+      ctx.beginPath();
+      for (let x = 0; x <= WORLD.width; x += 60) {
+        const wave = Math.sin(x * 0.02 + time * 1.4 + i) * 5;
+        if (x === 0) ctx.moveTo(x, y + wave);
+        else ctx.lineTo(x, y + wave);
+      }
+      ctx.stroke();
+    }
+  }
+
+  function drawShipDeck() {
+    const { x, y, w, h } = WORLD.deck;
+
+    // Hull shadow
+    ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+    roundRect(ctx, x - 12, y - 10 + 10, w + 24, h + 20, 48);
+    ctx.fill();
+
+    // Outer hull rim / gunwale
+    ctx.fillStyle = "#4d311b";
+    roundRect(ctx, x - 14, y - 14, w + 28, h + 28, 46);
+    ctx.fill();
+
+    // Main deck wood base
+    ctx.fillStyle = "#8a5c34";
+    roundRect(ctx, x, y, w, h, 34);
+    ctx.fill();
+
+    // Wood planks clipped inside deck
+    ctx.save();
+    roundRect(ctx, x, y, w, h, 34);
+    ctx.clip();
+
+    const plankHeight = 26;
+    for (let py = y; py < y + h; py += plankHeight) {
+      const rowIndex = Math.floor((py - y) / plankHeight);
+      ctx.fillStyle = rowIndex % 2 === 0 ? "rgba(255, 225, 190, 0.05)" : "rgba(0, 0, 0, 0.07)";
+      ctx.fillRect(x, py, w, plankHeight);
+
+      ctx.strokeStyle = "rgba(54, 31, 14, 0.45)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(x, py);
+      ctx.lineTo(x + w, py);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Inner deck border
+    ctx.strokeStyle = "#3a2210";
+    ctx.lineWidth = 3;
+    roundRect(ctx, x, y, w, h, 34);
+    ctx.stroke();
+  }
+
+  function drawHarpoonLine() {
+    const anchorX = WORLD.deck.x + WORLD.deck.w - 28;
+    const anchorY = capstan.y;
+    const taut = capstan.lineProgress > 0.05;
+
+    ctx.save();
+    ctx.strokeStyle = taut ? "#e6d2a2" : "#b89f6d";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(capstan.x + capstan.drumRadius - 2, capstan.y);
+
+    if (taut) {
+      ctx.lineTo(anchorX + 130, anchorY);
+    } else {
+      ctx.quadraticCurveTo(capstan.x + 120, capstan.y + 18, anchorX + 130, anchorY + 12);
+    }
+    ctx.stroke();
+
+    // Harpoon head indicator off the bow
+    const tipX = anchorX + 130;
+    const tipY = taut ? anchorY : anchorY + 12;
+    ctx.fillStyle = "#c9d6df";
+    ctx.beginPath();
+    ctx.moveTo(tipX + 16, tipY);
+    ctx.lineTo(tipX - 4, tipY - 7);
+    ctx.lineTo(tipX, tipY);
+    ctx.lineTo(tipX - 4, tipY + 7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawCapstan() {
+    // Subtle interaction ring when player is close or engaged
+    if (player.onCapstan || isNearCapstan()) {
+      ctx.save();
+      ctx.strokeStyle = player.onCapstan
+        ? "rgba(240, 180, 76, 0.7)"
+        : "rgba(240, 180, 76, 0.35)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([7, 7]);
+      ctx.beginPath();
+      ctx.arc(capstan.x, capstan.y, capstan.barLength + 12, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Wooden base plate
+    ctx.fillStyle = "#56361d";
+    ctx.beginPath();
+    ctx.arc(capstan.x, capstan.y, capstan.drumRadius + 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#2f1b0d";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Capstan bars (spokes)
+    for (let i = 0; i < capstan.barCount; i++) {
+      const tip = getBarTip(i);
+      const isGrabbed = player.onCapstan && player.grabbedBarIndex === i;
+
+      ctx.strokeStyle = isGrabbed ? "#f0b44c" : "#b8824c";
+      ctx.lineWidth = 10;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(capstan.x, capstan.y);
+      ctx.lineTo(tip.x, tip.y);
+      ctx.stroke();
+
+      ctx.strokeStyle = "#3c2412";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Bar handle knob
+      ctx.fillStyle = isGrabbed ? "#ffd480" : "#7c4e29";
+      ctx.beginPath();
+      ctx.arc(tip.x, tip.y, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Drum & rope coils
+    ctx.fillStyle = "#6e4728";
+    ctx.beginPath();
+    ctx.arc(capstan.x, capstan.y, capstan.drumRadius, 0, Math.PI * 2);
+    ctx.fill();
+
+    const coilRings = Math.round(capstan.lineProgress * 5);
+    ctx.strokeStyle = "#d9c292";
+    ctx.lineWidth = 3;
+    for (let r = 0; r < coilRings; r++) {
+      ctx.beginPath();
+      ctx.arc(capstan.x, capstan.y, capstan.drumRadius - 3 - r * 3.5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Capstan iron cap
+    ctx.fillStyle = "#3a454d";
+    ctx.beginPath();
+    ctx.arc(capstan.x, capstan.y, 13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#1d2429";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  function drawPlayer() {
+    const bob = player.moving ? Math.sin(player.walkPhase) * 2.2 : 0;
+
+    ctx.save();
+    ctx.translate(player.x, player.y + bob);
+    ctx.rotate(player.facing);
+
+    // Shadow
+    ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
+    ctx.beginPath();
+    ctx.ellipse(-2, 5, player.radius + 1, player.radius - 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Coat / shoulders
+    ctx.fillStyle = "#2c6b8e";
+    ctx.beginPath();
+    ctx.ellipse(-2, 0, player.radius, player.radius + 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#143447";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Hands reaching forward (stronger visual when on capstan)
+    ctx.fillStyle = "#f2c9a0";
+    ctx.beginPath();
+    ctx.arc(player.radius - 2, -8, 4.5, 0, Math.PI * 2);
+    ctx.arc(player.radius - 2, 8, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Head / sailor hat
+    ctx.fillStyle = "#f2c9a0";
+    ctx.beginPath();
+    ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#1e2e38";
+    ctx.beginPath();
+    ctx.arc(-1, 0, 8.5, Math.PI * 0.55, Math.PI * 1.45);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function roundRect(context, x, y, w, h, r) {
+    context.beginPath();
+    context.moveTo(x + r, y);
+    context.lineTo(x + w - r, y);
+    context.quadraticCurveTo(x + w, y, x + w, y + r);
+    context.lineTo(x + w, y + h - r);
+    context.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    context.lineTo(x + r, y + h);
+    context.quadraticCurveTo(x, y + h, x, y + h - r);
+    context.lineTo(x, y + r);
+    context.quadraticCurveTo(x, y, x + r, y);
+    context.closePath();
+  }
+
+  function render() {
+    drawWater();
+    drawShipDeck();
+    drawHarpoonLine();
+    drawCapstan();
+    drawPlayer();
+  }
+
+  function loop(now) {
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+
+    update(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  updateHud();
+  requestAnimationFrame(loop);
+})();
