@@ -6,6 +6,7 @@
   const linePill = document.getElementById("line-pill");
   const bridgePill = document.getElementById("bridge-pill");
   const currentPill = document.getElementById("current-pill");
+  const chainPill = document.getElementById("chain-pill");
   const bargePill = document.getElementById("barge-pill");
   const promptEl = document.getElementById("interaction-prompt");
 
@@ -125,6 +126,25 @@
     speed: 0.75 + (i % 4) * 0.2,
   }));
 
+  // Moving platform with a timed chain connection terminal on the port side.
+  const movingPlatform = {
+    x: 205,
+    y: 290,
+    w: 58,
+    h: 72,
+    minY: 165,
+    maxY: 415,
+    speed: 62,
+    dir: 1,
+  };
+
+  const timedChain = {
+    active: false,
+    remaining: 0,
+    duration: 8.0,
+    interactRadius: 88,
+  };
+
   const keys = new Set();
   let time = 0;
   let lastTime = performance.now();
@@ -140,6 +160,9 @@
     }
     if (!event.repeat && key === "f") {
       toggleBlockCarry();
+    }
+    if (!event.repeat && key === "c") {
+      toggleTimedChain();
     }
 
     keys.add(key);
@@ -181,6 +204,24 @@
       y: cap.y + Math.sin(angle) * cap.barLength,
       angle,
     };
+  }
+
+  function isNearMovingPlatform() {
+    return (
+      getDistance(player.x, player.y, movingPlatform.x, movingPlatform.y) <=
+      timedChain.interactRadius
+    );
+  }
+
+  function toggleTimedChain() {
+    if (player.onCapstan || !isNearMovingPlatform()) return;
+    if (timedChain.active) {
+      timedChain.active = false;
+      timedChain.remaining = 0;
+    } else {
+      timedChain.active = true;
+      timedChain.remaining = timedChain.duration;
+    }
   }
 
   function getNearestBlock(maxDist = 54) {
@@ -408,6 +449,34 @@
     bridge.pulse += dt * 4;
     barge.bobPhase += dt * 2.2;
 
+    // Move platform vertically along its track and count down the timed chain connection.
+    const prevPlatY = movingPlatform.y;
+    movingPlatform.y += movingPlatform.speed * movingPlatform.dir * dt;
+    if (movingPlatform.y >= movingPlatform.maxY) {
+      movingPlatform.y = movingPlatform.maxY;
+      movingPlatform.dir = -1;
+    } else if (movingPlatform.y <= movingPlatform.minY) {
+      movingPlatform.y = movingPlatform.minY;
+      movingPlatform.dir = 1;
+    }
+    const platDeltaY = movingPlatform.y - prevPlatY;
+
+    // Carry the player gently if standing on the moving platform.
+    if (
+      !player.onCapstan &&
+      Math.abs(player.x - movingPlatform.x) < movingPlatform.w / 2 &&
+      Math.abs(player.y - prevPlatY) < movingPlatform.h / 2
+    ) {
+      player.y += platDeltaY;
+    }
+
+    if (timedChain.active) {
+      timedChain.remaining = Math.max(0, timedChain.remaining - dt);
+      if (timedChain.remaining <= 0) {
+        timedChain.active = false;
+      }
+    }
+
     // Advance changing cloud currents every few seconds.
     cloudCurrent.timer += dt;
     if (cloudCurrent.timer >= cloudCurrent.interval) {
@@ -431,11 +500,11 @@
     // Smoothly haul the heavy barge based on the combined progress of both capstan lines,
     // while cloud currents apply gentle horizontal drag and vertical drift.
     const avgProgress = (capstans[0].lineProgress + capstans[1].lineProgress) / 2;
-    const bridgeStability = bridge.state === "formed" ? 0.35 : 1.0;
+    const bridgeStability = (bridge.state === "formed" ? 0.35 : 1.0) * (timedChain.active ? 0.5 : 1.0);
     const driftX = cloudCurrent.vx * 18 * bridgeStability;
     const targetBargeX =
       barge.startX + (barge.destX - barge.startX) * avgProgress + (barge.delivered ? 0 : driftX);
-    const haulResponsiveness = bridge.state === "formed" ? 2.4 : 1.3;
+    const haulResponsiveness = (bridge.state === "formed" ? 2.4 : 1.3) + (timedChain.active ? 1.1 : 0);
     barge.x += (targetBargeX - barge.x) * Math.min(1, dt * haulResponsiveness);
 
     if (!barge.delivered) {
@@ -467,6 +536,12 @@
 
     const dir = currentDirections[cloudCurrent.index];
     currentPill.innerHTML = `Current: <strong>${dir.arrow} ${dir.name}</strong>`;
+
+    if (timedChain.active) {
+      chainPill.innerHTML = `Chain: <strong style="color:#ffd480">${timedChain.remaining.toFixed(1)}s</strong>`;
+    } else {
+      chainPill.innerHTML = `Chain: <strong>Open</strong>`;
+    }
 
     if (barge.delivered) {
       bargePill.innerHTML = `Barge: <strong style="color:#7ef7cf">Delivered!</strong>`;
@@ -501,6 +576,12 @@
       modePill.innerHTML = `Mode: <strong>Free Move</strong>`;
       promptEl.hidden = false;
       promptEl.innerHTML = `Press <kbd>E</kbd> to grab capstan`;
+    } else if (isNearMovingPlatform()) {
+      modePill.innerHTML = `Mode: <strong>Free Move</strong>`;
+      promptEl.hidden = false;
+      promptEl.innerHTML = timedChain.active
+        ? `Press <kbd>C</kbd> to release timed chain (${timedChain.remaining.toFixed(1)}s)`
+        : `Press <kbd>C</kbd> to connect timed chain`;
     } else {
       modePill.innerHTML = `Mode: <strong>Free Move</strong>`;
       promptEl.hidden = true;
@@ -914,9 +995,66 @@
     ctx.restore();
   }
 
+  function drawMovingPlatformAndChain() {
+    const p = movingPlatform;
+
+    // Track rail
+    ctx.save();
+    ctx.strokeStyle = "rgba(233, 241, 245, 0.25)";
+    ctx.lineWidth = 4;
+    ctx.setLineDash([8, 8]);
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.minY - 24);
+    ctx.lineTo(p.x, p.maxY + 24);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Active timed chain line from platform to north capstan
+    if (timedChain.active) {
+      ctx.strokeStyle = "#ffd480";
+      ctx.lineWidth = 3.5;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(p.x + p.w / 2, p.y);
+      ctx.lineTo(capstans[0].x, capstans[0].y);
+      ctx.lineTo(capstans[1].x, capstans[1].y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Platform deck
+    ctx.fillStyle = timedChain.active ? "#5e482b" : "#4b3822";
+    roundRect(ctx, p.x - p.w / 2, p.y - p.h / 2, p.w, p.h, 8);
+    ctx.fill();
+    ctx.strokeStyle = timedChain.active ? "#ffd480" : "#8c6943";
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Terminal ring
+    ctx.fillStyle = timedChain.active ? "#ffd480" : "#9bb3c4";
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#1d2429";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Countdown bar under the terminal when active
+    if (timedChain.active) {
+      const ratio = timedChain.remaining / timedChain.duration;
+      ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+      ctx.fillRect(p.x - 20, p.y + 16, 40, 6);
+      ctx.fillStyle = "#ffd480";
+      ctx.fillRect(p.x - 20, p.y + 16, 40 * ratio, 6);
+    }
+
+    ctx.restore();
+  }
+
   function render() {
     drawWater();
     drawShipDeck();
+    drawMovingPlatformAndChain();
     drawBridgeZone();
     drawHarpoonLine();
     drawBargeAndDestination();
