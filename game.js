@@ -100,7 +100,7 @@
     { id: "pos-2", polarity: "+", x: 345, y: 405, size: 32, slot: null },
   ];
 
-  // Heavy barge hauled from the right edge into the destination berth by the capstan.
+  // Heavy barge convoy hauled one by one from the right edge into the destination berth.
   const barge = {
     startX: 915,
     destX: 830,
@@ -110,7 +110,19 @@
     h: 120,
     delivered: false,
     bobPhase: 0,
+    number: 1,
+    total: 3,
   };
+
+  // Storm rain streaks & lightning flash timer.
+  const rainDrops = Array.from({ length: 55 }, () => ({
+    x: Math.random() * canvas.width,
+    y: Math.random() * canvas.height,
+    len: 14 + Math.random() * 14,
+    speed: 360 + Math.random() * 200,
+  }));
+  let lightningAlpha = 0;
+  let lightningTimer = 5;
 
   // Changing cloud currents that push the barge and drift across the sky/water.
   const currentDirections = [
@@ -285,6 +297,8 @@
     barge.x = barge.startX;
     barge.y = 290;
     barge.delivered = false;
+    barge.number = 1;
+    lightningAlpha = 0;
   }
 
   function quickRetether() {
@@ -696,8 +710,39 @@
       barge.y = Math.max(120, Math.min(WORLD.height - 120, barge.y));
     }
 
+    // Update storm rain streaks and periodic lightning flashes.
+    for (const drop of rainDrops) {
+      drop.x += cloudCurrent.vx * 180 * dt;
+      drop.y += drop.speed * dt;
+      if (drop.y > WORLD.height + 20) {
+        drop.y = -20;
+        drop.x = Math.random() * WORLD.width;
+      }
+      if (drop.x > WORLD.width + 20) drop.x = -20;
+      if (drop.x < -20) drop.x = WORLD.width + 20;
+    }
+    lightningTimer -= dt;
+    if (lightningTimer <= 0) {
+      lightningAlpha = 0.42;
+      lightningTimer = 4.5 + Math.random() * 4.5;
+    }
+    lightningAlpha = Math.max(0, lightningAlpha - dt * 1.4);
+
     if (!barge.delivered && avgProgress >= 0.96 && Math.abs(barge.x - barge.destX) < 18) {
-      barge.delivered = true;
+      if (barge.number < barge.total) {
+        // Queue next barge in the convoy!
+        barge.number += 1;
+        barge.x = barge.startX;
+        barge.y = 290;
+        capstans[0].lineProgress = 0;
+        capstans[1].lineProgress = 0;
+        capstans[0].tension = 0;
+        capstans[1].tension = 0;
+        capstans[0].snapped = false;
+        capstans[1].snapped = false;
+      } else {
+        barge.delivered = true;
+      }
     }
 
     updateHud();
@@ -749,11 +794,11 @@
     }
 
     if (barge.delivered) {
-      bargePill.innerHTML = `Barge: <strong style="color:#7ef7cf">Delivered!</strong>`;
+      bargePill.innerHTML = `Barges: <strong style="color:#7ef7cf">${barge.total}/${barge.total} Delivered!</strong>`;
     } else if (avgPct > 5) {
-      bargePill.innerHTML = `Barge: <strong>Hauling (${avgPct}%)</strong>`;
+      bargePill.innerHTML = `Barge ${barge.number}/${barge.total}: <strong>Hauling (${avgPct}%)</strong>`;
     } else {
-      bargePill.innerHTML = `Barge: <strong>Waiting</strong>`;
+      bargePill.innerHTML = `Barge ${barge.number}/${barge.total}: <strong>Waiting</strong>`;
     }
 
     const nearBlock = !player.carryingBlockId && getNearestBlock();
@@ -1225,6 +1270,22 @@
       ctx.arc(obs.x - 8, obs.y - 6, obs.radius * 0.42, 0, Math.PI * 2);
       ctx.arc(obs.x + 8, obs.y - 2, obs.radius * 0.35, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    // Angled storm rain streaks
+    ctx.strokeStyle = "rgba(190, 225, 245, 0.28)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (const drop of rainDrops) {
+      ctx.moveTo(drop.x, drop.y);
+      ctx.lineTo(drop.x + cloudCurrent.vx * 8, drop.y + drop.len);
+    }
+    ctx.stroke();
+
+    // Brief lightning flash overlay
+    if (lightningAlpha > 0.01) {
+      ctx.fillStyle = `rgba(220, 240, 255, ${lightningAlpha})`;
+      ctx.fillRect(0, 0, WORLD.width, WORLD.height);
     }
     ctx.restore();
   }
