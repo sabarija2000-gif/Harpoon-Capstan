@@ -123,6 +123,8 @@
     strength: 38,
     vx: 1,
     vy: 0,
+    gustActive: false,
+    gustTimer: 0,
   };
   const clouds = Array.from({ length: 10 }, (_, i) => ({
     x: (i * 110) % canvas.width,
@@ -131,6 +133,13 @@
     h: 22 + (i % 2) * 10,
     speed: 0.75 + (i % 4) * 0.2,
   }));
+
+  // Moving storm cloud obstacles that drift across the deck and push the player back.
+  const stormObstacles = [
+    { x: 380, y: 155, radius: 26, vx: 62, vy: 18 },
+    { x: 560, y: 315, radius: 28, vx: -54, vy: 22 },
+    { x: 390, y: 420, radius: 24, vx: 48, vy: -20 },
+  ];
 
   // Moving platform with a timed chain connection terminal on the port side.
   const movingPlatform = {
@@ -490,6 +499,25 @@
         player.moving = false;
       }
 
+      // Strong wind gusts gently push the player unless anchored to a capstan.
+      if (cloudCurrent.gustActive) {
+        player.x += cloudCurrent.vx * 55 * dt;
+        player.y += cloudCurrent.vy * 55 * dt;
+      }
+
+      // Moving storm cloud obstacles push the player away on contact.
+      for (const obs of stormObstacles) {
+        const dx = player.x - obs.x;
+        const dy = player.y - obs.y;
+        const dist = Math.hypot(dx, dy);
+        const minDist = obs.radius + player.radius + 4;
+        if (dist < minDist && dist > 0.001) {
+          const push = (minDist - dist) + 12;
+          player.x += (dx / dist) * push;
+          player.y += (dy / dist) * push;
+        }
+      }
+
       clampToDeck();
 
       if (player.carryingBlockId) {
@@ -532,24 +560,43 @@
       }
     }
 
-    // Advance changing cloud currents every few seconds.
+    // Advance changing cloud currents and trigger periodic strong wind gusts.
     cloudCurrent.timer += dt;
     if (cloudCurrent.timer >= cloudCurrent.interval) {
       cloudCurrent.timer = 0;
       cloudCurrent.index = (cloudCurrent.index + 1) % currentDirections.length;
     }
+    cloudCurrent.gustTimer += dt;
+    const gustCycle = cloudCurrent.gustTimer % 10;
+    cloudCurrent.gustActive = gustCycle >= 6.5;
+    const gustMult = cloudCurrent.gustActive ? 2.1 : 1.0;
+
     const targetDir = currentDirections[cloudCurrent.index];
     cloudCurrent.vx += (targetDir.vx - cloudCurrent.vx) * Math.min(1, dt * 1.8);
     cloudCurrent.vy += (targetDir.vy - cloudCurrent.vy) * Math.min(1, dt * 1.8);
 
     // Drift cloud streaks across the canvas in the current direction.
     for (const c of clouds) {
-      c.x += cloudCurrent.vx * cloudCurrent.strength * 1.6 * c.speed * dt;
-      c.y += cloudCurrent.vy * cloudCurrent.strength * 1.6 * c.speed * dt;
+      c.x += cloudCurrent.vx * cloudCurrent.strength * 1.6 * gustMult * c.speed * dt;
+      c.y += cloudCurrent.vy * cloudCurrent.strength * 1.6 * gustMult * c.speed * dt;
       if (c.x > WORLD.width + c.w) c.x = -c.w;
       if (c.x < -c.w) c.x = WORLD.width + c.w;
       if (c.y > WORLD.height + c.h) c.y = -c.h;
       if (c.y < -c.h) c.y = WORLD.height + c.h;
+    }
+
+    // Bounce moving storm cloud obstacles within the deck bounds.
+    for (const obs of stormObstacles) {
+      obs.x += obs.vx * dt;
+      obs.y += obs.vy * dt;
+      const minX = WORLD.deck.x + 65;
+      const maxX = WORLD.deck.x + WORLD.deck.w - 65;
+      const minY = WORLD.deck.y + 50;
+      const maxY = WORLD.deck.y + WORLD.deck.h - 50;
+      if (obs.x < minX || obs.x > maxX) obs.vx *= -1;
+      if (obs.y < minY || obs.y > maxY) obs.vy *= -1;
+      obs.x = Math.max(minX, Math.min(maxX, obs.x));
+      obs.y = Math.max(minY, Math.min(maxY, obs.y));
     }
 
     // Smoothly haul the heavy barge based on the combined progress of both capstan lines,
@@ -595,7 +642,9 @@
     }
 
     const dir = currentDirections[cloudCurrent.index];
-    currentPill.innerHTML = `Current: <strong>${dir.arrow} ${dir.name}</strong>`;
+    currentPill.innerHTML = cloudCurrent.gustActive
+      ? `Current: <strong style="color:#ff9f7a">${dir.arrow} ${dir.name} (GUST!)</strong>`
+      : `Current: <strong>${dir.arrow} ${dir.name}</strong>`;
 
     if (timedChain.active) {
       chainPill.innerHTML = `Chain: <strong style="color:#ffd480">${timedChain.remaining.toFixed(1)}s</strong>`;
@@ -1063,8 +1112,27 @@
   function drawClouds() {
     ctx.save();
     for (const c of clouds) {
-      ctx.fillStyle = "rgba(215, 240, 255, 0.1)";
+      ctx.fillStyle = cloudCurrent.gustActive
+        ? "rgba(255, 232, 210, 0.16)"
+        : "rgba(215, 240, 255, 0.1)";
       roundRect(ctx, c.x, c.y, c.w, c.h, c.h / 2);
+      ctx.fill();
+    }
+
+    // Moving dark storm cloud obstacles
+    for (const obs of stormObstacles) {
+      ctx.fillStyle = "rgba(24, 36, 48, 0.72)";
+      ctx.beginPath();
+      ctx.arc(obs.x, obs.y, obs.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(155, 195, 225, 0.55)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = "rgba(180, 215, 240, 0.35)";
+      ctx.beginPath();
+      ctx.arc(obs.x - 8, obs.y - 6, obs.radius * 0.42, 0, Math.PI * 2);
+      ctx.arc(obs.x + 8, obs.y - 2, obs.radius * 0.35, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
