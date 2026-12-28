@@ -141,6 +141,13 @@
     { x: 390, y: 420, radius: 24, vx: 48, vy: -20 },
   ];
 
+  // Unstable floating platforms that shake and briefly submerge after the player stands on them.
+  const unstablePlatforms = [
+    { x: 360, y: 290, w: 62, h: 48, stability: 1, submerged: false, respawnTimer: 0, bobOffset: 0 },
+    { x: 590, y: 290, w: 62, h: 48, stability: 1, submerged: false, respawnTimer: 0, bobOffset: 1.7 },
+    { x: 590, y: 400, w: 62, h: 48, stability: 1, submerged: false, respawnTimer: 0, bobOffset: 3.1 },
+  ];
+
   // Moving platform with a timed chain connection terminal on the port side.
   const movingPlatform = {
     x: 205,
@@ -583,6 +590,35 @@
       if (c.x < -c.w) c.x = WORLD.width + c.w;
       if (c.y > WORLD.height + c.h) c.y = -c.h;
       if (c.y < -c.h) c.y = WORLD.height + c.h;
+    }
+
+    // Update unstable floating platforms (drain when stepped on, submerge briefly, then recover).
+    for (const plat of unstablePlatforms) {
+      if (plat.submerged) {
+        plat.respawnTimer -= dt;
+        if (plat.respawnTimer <= 0) {
+          plat.submerged = false;
+          plat.stability = 1;
+        }
+        continue;
+      }
+
+      const playerOnPlat =
+        !player.onCapstan &&
+        Math.abs(player.x - plat.x) < plat.w / 2 &&
+        Math.abs(player.y - plat.y) < plat.h / 2;
+
+      if (playerOnPlat) {
+        plat.stability = Math.max(0, plat.stability - dt * 0.48);
+        if (plat.stability <= 0) {
+          plat.submerged = true;
+          plat.respawnTimer = 2.8;
+          // Nudge player gently off the sinking platform toward the center deck.
+          player.x += player.x < WORLD.width / 2 ? -22 : 22;
+        }
+      } else {
+        plat.stability = Math.min(1, plat.stability + dt * 0.35);
+      }
     }
 
     // Bounce moving storm cloud obstacles within the deck bounds.
@@ -1194,9 +1230,57 @@
     ctx.restore();
   }
 
+  function drawUnstablePlatforms() {
+    ctx.save();
+    for (const plat of unstablePlatforms) {
+      const bob = Math.sin(time * 2.5 + plat.bobOffset) * 2.5;
+      const shake =
+        !plat.submerged && plat.stability < 0.85
+          ? Math.sin(time * 38) * (1 - plat.stability) * 4
+          : 0;
+
+      ctx.save();
+      ctx.translate(plat.x + shake, plat.y + bob);
+
+      if (plat.submerged) {
+        ctx.strokeStyle = "rgba(173, 224, 245, 0.35)";
+        ctx.fillStyle = "rgba(12, 42, 62, 0.35)";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 5]);
+        roundRect(ctx, -plat.w / 2, -plat.h / 2, plat.w, plat.h, 8);
+        ctx.fill();
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else {
+        const warn = plat.stability < 0.5;
+        ctx.fillStyle = warn ? "#8a4236" : "#6c5234";
+        roundRect(ctx, -plat.w / 2, -plat.h / 2, plat.w, plat.h, 8);
+        ctx.fill();
+        ctx.strokeStyle = warn ? "#ff9b85" : "#d6b485";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Stability bar at the bottom of the platform
+        ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+        ctx.fillRect(-plat.w / 2 + 8, plat.h / 2 - 10, plat.w - 16, 4);
+        ctx.fillStyle = warn ? "#ff7b6b" : "#7ef7cf";
+        ctx.fillRect(
+          -plat.w / 2 + 8,
+          plat.h / 2 - 10,
+          (plat.w - 16) * plat.stability,
+          4
+        );
+      }
+
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   function render() {
     drawWater();
     drawShipDeck();
+    drawUnstablePlatforms();
     drawMovingPlatformAndChain();
     drawBridgeZone();
     drawHarpoonLine();
