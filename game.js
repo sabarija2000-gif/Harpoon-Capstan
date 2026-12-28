@@ -4,6 +4,7 @@
 
   const modePill = document.getElementById("mode-pill");
   const linePill = document.getElementById("line-pill");
+  const bridgePill = document.getElementById("bridge-pill");
   const promptEl = document.getElementById("interaction-prompt");
 
   const WORLD = {
@@ -42,7 +43,23 @@
     moving: false,
     onCapstan: false,
     grabbedBarIndex: 0,
+    carryingBlockId: null,
   };
+
+  // Paired bridge anchor slots spanning a narrow deck channel near the bow.
+  const bridge = {
+    slotA: { x: 650, y: 175, radius: 26, blockId: null },
+    slotB: { x: 750, y: 175, radius: 26, blockId: null },
+    state: "inactive", // "inactive" | "formed" | "repelled"
+    pulse: 0,
+  };
+
+  // Opposite-polarity blocks (+ / -) the player can pick up and place with F.
+  const blocks = [
+    { id: "pos-1", polarity: "+", x: 265, y: 175, size: 32, slot: null },
+    { id: "neg-1", polarity: "-", x: 265, y: 405, size: 32, slot: null },
+    { id: "pos-2", polarity: "+", x: 345, y: 405, size: 32, slot: null },
+  ];
 
   const keys = new Set();
   let time = 0;
@@ -56,6 +73,9 @@
 
     if (!event.repeat && (key === "e" || key === " ")) {
       toggleCapstan();
+    }
+    if (!event.repeat && key === "f") {
+      toggleBlockCarry();
     }
 
     keys.add(key);
@@ -86,6 +106,94 @@
     };
   }
 
+  function getNearestBlock(maxDist = 54) {
+    let best = null;
+    let bestDist = maxDist;
+    for (const block of blocks) {
+      if (block.id === player.carryingBlockId) continue;
+      const dist = getDistance(player.x, player.y, block.x, block.y);
+      if (dist <= bestDist) {
+        bestDist = dist;
+        best = block;
+      }
+    }
+    return best;
+  }
+
+  function getNearestSlot(x, y, maxDist = 48) {
+    const slots = [bridge.slotA, bridge.slotB];
+    let best = null;
+    let bestDist = maxDist;
+    for (const slot of slots) {
+      const dist = getDistance(x, y, slot.x, slot.y);
+      if (dist <= bestDist) {
+        bestDist = dist;
+        best = slot;
+      }
+    }
+    return best;
+  }
+
+  function evaluateBridge() {
+    const blockA = blocks.find((b) => b.id === bridge.slotA.blockId);
+    const blockB = blocks.find((b) => b.id === bridge.slotB.blockId);
+
+    if (!blockA || !blockB) {
+      bridge.state = "inactive";
+      return;
+    }
+
+    if (blockA.polarity !== blockB.polarity) {
+      bridge.state = "formed";
+    } else {
+      bridge.state = "repelled";
+    }
+  }
+
+  function toggleBlockCarry() {
+    if (player.onCapstan) return;
+
+    if (player.carryingBlockId) {
+      const block = blocks.find((b) => b.id === player.carryingBlockId);
+      if (block) {
+        const dropX = player.x + Math.cos(player.facing) * 28;
+        const dropY = player.y + Math.sin(player.facing) * 28;
+        const slot = getNearestSlot(dropX, dropY, 54);
+
+        if (slot && !slot.blockId) {
+          block.x = slot.x;
+          block.y = slot.y;
+          block.slot = slot === bridge.slotA ? "A" : "B";
+          slot.blockId = block.id;
+        } else {
+          block.x = Math.max(
+            WORLD.deck.x + 28,
+            Math.min(WORLD.deck.x + WORLD.deck.w - 28, dropX)
+          );
+          block.y = Math.max(
+            WORLD.deck.y + 28,
+            Math.min(WORLD.deck.y + WORLD.deck.h - 28, dropY)
+          );
+          block.slot = null;
+        }
+      }
+      player.carryingBlockId = null;
+      evaluateBridge();
+      return;
+    }
+
+    const nearest = getNearestBlock();
+    if (!nearest) return;
+
+    // Detach from bridge slot if picked up from one.
+    if (nearest.slot === "A") bridge.slotA.blockId = null;
+    if (nearest.slot === "B") bridge.slotB.blockId = null;
+    nearest.slot = null;
+
+    player.carryingBlockId = nearest.id;
+    evaluateBridge();
+  }
+
   function toggleCapstan() {
     if (player.onCapstan) {
       player.onCapstan = false;
@@ -93,7 +201,7 @@
       return;
     }
 
-    if (!isNearCapstan()) return;
+    if (player.carryingBlockId || !isNearCapstan()) return;
 
     // Latch onto whichever capstan bar tip is closest to the player.
     let bestIndex = 0;
@@ -200,8 +308,17 @@
       }
 
       clampToDeck();
+
+      if (player.carryingBlockId) {
+        const carried = blocks.find((b) => b.id === player.carryingBlockId);
+        if (carried) {
+          carried.x = player.x + Math.cos(player.facing) * 24;
+          carried.y = player.y + Math.sin(player.facing) * 24;
+        }
+      }
     }
 
+    bridge.pulse += dt * 4;
     updateHud();
   }
 
@@ -209,10 +326,35 @@
     const pct = Math.round(capstan.lineProgress * 100);
     linePill.innerHTML = `Line: <strong>${pct}%</strong>`;
 
+    if (bridge.state === "formed") {
+      bridgePill.innerHTML = `Bridge: <strong>Formed</strong>`;
+    } else if (bridge.state === "repelled") {
+      bridgePill.innerHTML = `Bridge: <strong>Repelled!</strong>`;
+    } else {
+      bridgePill.innerHTML = `Bridge: <strong>Inactive</strong>`;
+    }
+
+    const nearBlock = !player.carryingBlockId && getNearestBlock();
+
     if (player.onCapstan) {
       modePill.innerHTML = `Mode: <strong>Capstan Engaged</strong>`;
       promptEl.hidden = false;
       promptEl.innerHTML = `Press <kbd>E</kbd> to release &middot; <kbd>A</kbd>/<kbd>D</kbd> to turn`;
+    } else if (player.carryingBlockId) {
+      const slot = getNearestSlot(
+        player.x + Math.cos(player.facing) * 28,
+        player.y + Math.sin(player.facing) * 28,
+        54
+      );
+      modePill.innerHTML = `Mode: <strong>Carrying Block</strong>`;
+      promptEl.hidden = false;
+      promptEl.innerHTML = slot && !slot.blockId
+        ? `Press <kbd>F</kbd> to place block in bridge slot`
+        : `Press <kbd>F</kbd> to drop block`;
+    } else if (nearBlock) {
+      modePill.innerHTML = `Mode: <strong>Free Move</strong>`;
+      promptEl.hidden = false;
+      promptEl.innerHTML = `Press <kbd>F</kbd> to pick up <strong style="color:${nearBlock.polarity === "+" ? "#ff7b6b" : "#6bc8ff"}">${nearBlock.polarity}</strong> block`;
     } else if (isNearCapstan()) {
       modePill.innerHTML = `Mode: <strong>Free Move</strong>`;
       promptEl.hidden = false;
@@ -453,11 +595,112 @@
     context.closePath();
   }
 
+  function drawBridgeZone() {
+    const a = bridge.slotA;
+    const b = bridge.slotB;
+    const midX = (a.x + b.x) / 2;
+    const midY = a.y;
+
+    // Channel gap between the two polarity slots
+    ctx.save();
+    ctx.fillStyle = "rgba(8, 34, 52, 0.85)";
+    roundRect(ctx, midX - 28, midY - 46, 56, 92, 10);
+    ctx.fill();
+    ctx.strokeStyle = "#2b4f69";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Formed magnetic bridge or repulsion arc
+    if (bridge.state === "formed") {
+      const glow = 0.7 + Math.sin(bridge.pulse) * 0.25;
+      ctx.fillStyle = `rgba(110, 235, 195, ${glow * 0.55})`;
+      roundRect(ctx, a.x, midY - 22, b.x - a.x, 44, 8);
+      ctx.fill();
+
+      ctx.strokeStyle = "#7ef7cf";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(a.x, midY - 12);
+      ctx.lineTo(b.x, midY - 12);
+      ctx.moveTo(a.x, midY + 12);
+      ctx.lineTo(b.x, midY + 12);
+      ctx.stroke();
+    } else if (bridge.state === "repelled") {
+      const jitter = Math.sin(bridge.pulse * 8) * 3;
+      ctx.strokeStyle = "#ff6b6b";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(midX - 18, midY - 18 + jitter);
+      ctx.lineTo(midX, midY + 4 - jitter);
+      ctx.lineTo(midX + 18, midY - 14 + jitter);
+      ctx.stroke();
+    }
+
+    // Draw the two anchor slots
+    for (const slot of [a, b]) {
+      ctx.fillStyle = slot.blockId ? "rgba(240, 180, 76, 0.22)" : "rgba(18, 42, 58, 0.55)";
+      ctx.strokeStyle = slot.blockId ? "#f0b44c" : "rgba(240, 180, 76, 0.5)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.arc(slot.x, slot.y, slot.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    ctx.fillStyle = "rgba(233, 241, 245, 0.8)";
+    ctx.font = "600 11px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(
+      bridge.state === "formed" ? "BRIDGE ACTIVE" : bridge.state === "repelled" ? "SAME POLARITY" : "PAIR + AND -",
+      midX,
+      midY + 62
+    );
+    ctx.restore();
+  }
+
+  function drawPolarityBlocks() {
+    for (const block of blocks) {
+      const isPos = block.polarity === "+";
+      const half = block.size / 2;
+      const shake =
+        block.slot && bridge.state === "repelled" ? Math.sin(bridge.pulse * 12) * 2.5 : 0;
+
+      ctx.save();
+      ctx.translate(block.x + shake, block.y);
+
+      // Shadow
+      ctx.fillStyle = "rgba(0, 0, 0, 0.3)";
+      roundRect(ctx, -half + 2, -half + 4, block.size, block.size, 7);
+      ctx.fill();
+
+      // Block body
+      ctx.fillStyle = isPos ? "#d64f45" : "#2f89c5";
+      roundRect(ctx, -half, -half, block.size, block.size, 7);
+      ctx.fill();
+      ctx.strokeStyle = isPos ? "#ffb3ab" : "#a8e0ff";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Polarity symbol
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "700 22px ui-monospace, SFMono-Regular, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(block.polarity, 0, 1);
+
+      ctx.restore();
+    }
+  }
+
   function render() {
     drawWater();
     drawShipDeck();
+    drawBridgeZone();
     drawHarpoonLine();
     drawCapstan();
+    drawPolarityBlocks();
     drawPlayer();
   }
 
