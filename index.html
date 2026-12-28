@@ -23,10 +23,22 @@
       </div>
     </header>
 
+    <div class="puzzle-bar" id="puzzle-bar">
+      <span class="step" id="step-bridge">&#9675; Pair + / &minus; bridge</span>
+      <span class="step" id="step-chain">&#9675; Connect timed chain</span>
+      <span class="step" id="step-capstans">&#9675; Wind both capstans</span>
+      <span class="step" id="step-barge">&#9675; Deliver barge</span>
+    </div>
+
     <main class="canvas-wrap">
       <canvas id="game" width="960" height="580" aria-label="Harpoon-Capstan game canvas"></canvas>
       <div class="prompt" id="interaction-prompt" hidden>
         Press <kbd>E</kbd> to grab capstan
+      </div>
+      <div class="victory-overlay" id="victory-overlay" hidden>
+        <h2>Puzzle Complete!</h2>
+        <p>Bridge formed, both capstans wound, and the heavy barge safely berthed.</p>
+        <button id="restart-btn" type="button">Play Again (<kbd>R</kbd>)</button>
       </div>
     </main>
 

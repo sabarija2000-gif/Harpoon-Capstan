@@ -9,6 +9,12 @@
   const chainPill = document.getElementById("chain-pill");
   const bargePill = document.getElementById("barge-pill");
   const promptEl = document.getElementById("interaction-prompt");
+  const stepBridgeEl = document.getElementById("step-bridge");
+  const stepChainEl = document.getElementById("step-chain");
+  const stepCapstansEl = document.getElementById("step-capstans");
+  const stepBargeEl = document.getElementById("step-barge");
+  const victoryOverlay = document.getElementById("victory-overlay");
+  const restartBtn = document.getElementById("restart-btn");
 
   const WORLD = {
     width: canvas.width,
@@ -164,6 +170,9 @@
     if (!event.repeat && key === "c") {
       toggleTimedChain();
     }
+    if (!event.repeat && key === "r" && puzzleComplete) {
+      resetPuzzle();
+    }
 
     keys.add(key);
   });
@@ -206,6 +215,51 @@
     };
   }
 
+  let puzzleComplete = false;
+  let chainEverConnected = false;
+
+  restartBtn.addEventListener("click", resetPuzzle);
+
+  function resetPuzzle() {
+    puzzleComplete = false;
+    chainEverConnected = false;
+    victoryOverlay.hidden = true;
+
+    player.x = 310;
+    player.y = 290;
+    player.onCapstan = false;
+    player.activeCapstanIndex = -1;
+    player.carryingBlockId = null;
+
+    capstans[0].lineProgress = 0;
+    capstans[0].angle = 0;
+    capstans[0].angularVelocity = 0;
+    capstans[1].lineProgress = 0;
+    capstans[1].angle = 0.4;
+    capstans[1].angularVelocity = 0;
+
+    bridge.slotA.blockId = null;
+    bridge.slotB.blockId = null;
+    bridge.state = "inactive";
+
+    blocks[0].x = 265;
+    blocks[0].y = 175;
+    blocks[0].slot = null;
+    blocks[1].x = 265;
+    blocks[1].y = 405;
+    blocks[1].slot = null;
+    blocks[2].x = 345;
+    blocks[2].y = 405;
+    blocks[2].slot = null;
+
+    timedChain.active = false;
+    timedChain.remaining = 0;
+
+    barge.x = barge.startX;
+    barge.y = 290;
+    barge.delivered = false;
+  }
+
   function isNearMovingPlatform() {
     return (
       getDistance(player.x, player.y, movingPlatform.x, movingPlatform.y) <=
@@ -221,6 +275,7 @@
     } else {
       timedChain.active = true;
       timedChain.remaining = timedChain.duration;
+      chainEverConnected = true;
     }
   }
 
@@ -520,6 +575,11 @@
     updateHud();
   }
 
+  function setStep(el, done, label) {
+    el.classList.toggle("done", done);
+    el.textContent = `${done ? "✓" : "○"} ${label}`;
+  }
+
   function updateHud() {
     const pctA = Math.round(capstans[0].lineProgress * 100);
     const pctB = Math.round(capstans[1].lineProgress * 100);
@@ -541,6 +601,21 @@
       chainPill.innerHTML = `Chain: <strong style="color:#ffd480">${timedChain.remaining.toFixed(1)}s</strong>`;
     } else {
       chainPill.innerHTML = `Chain: <strong>Open</strong>`;
+    }
+
+    const bothWound = capstans[0].lineProgress >= 0.95 && capstans[1].lineProgress >= 0.95;
+    const bridgeDone = bridge.state === "formed";
+    const chainDone = chainEverConnected;
+    const bargeDone = barge.delivered;
+
+    setStep(stepBridgeEl, bridgeDone, "Pair + / − bridge");
+    setStep(stepChainEl, chainDone, "Connect timed chain");
+    setStep(stepCapstansEl, bothWound, "Wind both capstans");
+    setStep(stepBargeEl, bargeDone, "Deliver barge");
+
+    if (!puzzleComplete && bridgeDone && chainDone && bothWound && bargeDone) {
+      puzzleComplete = true;
+      victoryOverlay.hidden = false;
     }
 
     if (barge.delivered) {
