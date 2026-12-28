@@ -5,6 +5,7 @@
   const modePill = document.getElementById("mode-pill");
   const linePill = document.getElementById("line-pill");
   const bridgePill = document.getElementById("bridge-pill");
+  const bargePill = document.getElementById("barge-pill");
   const promptEl = document.getElementById("interaction-prompt");
 
   const WORLD = {
@@ -60,6 +61,18 @@
     { id: "neg-1", polarity: "-", x: 265, y: 405, size: 32, slot: null },
     { id: "pos-2", polarity: "+", x: 345, y: 405, size: 32, slot: null },
   ];
+
+  // Heavy barge hauled from the right edge into the destination berth by the capstan.
+  const barge = {
+    startX: 915,
+    destX: 830,
+    x: 915,
+    y: 290,
+    w: 76,
+    h: 120,
+    delivered: false,
+    bobPhase: 0,
+  };
 
   const keys = new Set();
   let time = 0;
@@ -319,6 +332,17 @@
     }
 
     bridge.pulse += dt * 4;
+    barge.bobPhase += dt * 2.2;
+
+    // Smoothly haul the heavy barge toward the destination based on capstan line progress.
+    const targetBargeX = barge.startX + (barge.destX - barge.startX) * capstan.lineProgress;
+    const haulResponsiveness = bridge.state === "formed" ? 2.4 : 1.3;
+    barge.x += (targetBargeX - barge.x) * Math.min(1, dt * haulResponsiveness);
+
+    if (!barge.delivered && capstan.lineProgress >= 0.98 && Math.abs(barge.x - barge.destX) < 8) {
+      barge.delivered = true;
+    }
+
     updateHud();
   }
 
@@ -332,6 +356,14 @@
       bridgePill.innerHTML = `Bridge: <strong>Repelled!</strong>`;
     } else {
       bridgePill.innerHTML = `Bridge: <strong>Inactive</strong>`;
+    }
+
+    if (barge.delivered) {
+      bargePill.innerHTML = `Barge: <strong style="color:#7ef7cf">Delivered!</strong>`;
+    } else if (capstan.lineProgress > 0.05) {
+      bargePill.innerHTML = `Barge: <strong>Hauling (${pct}%)</strong>`;
+    } else {
+      bargePill.innerHTML = `Barge: <strong>Waiting</strong>`;
     }
 
     const nearBlock = !player.carryingBlockId && getNearestBlock();
@@ -433,9 +465,9 @@
   }
 
   function drawHarpoonLine() {
-    const anchorX = WORLD.deck.x + WORLD.deck.w - 28;
-    const anchorY = capstan.y;
     const taut = capstan.lineProgress > 0.05;
+    const attachX = barge.x - barge.w / 2;
+    const attachY = barge.y + Math.sin(barge.bobPhase) * 3;
 
     ctx.save();
     ctx.strokeStyle = taut ? "#e6d2a2" : "#b89f6d";
@@ -444,23 +476,67 @@
     ctx.moveTo(capstan.x + capstan.drumRadius - 2, capstan.y);
 
     if (taut) {
-      ctx.lineTo(anchorX + 130, anchorY);
+      ctx.lineTo(attachX, attachY);
     } else {
-      ctx.quadraticCurveTo(capstan.x + 120, capstan.y + 18, anchorX + 130, anchorY + 12);
+      ctx.quadraticCurveTo((capstan.x + attachX) / 2, capstan.y + 22, attachX, attachY);
     }
     ctx.stroke();
+    ctx.restore();
+  }
 
-    // Harpoon head indicator off the bow
-    const tipX = anchorX + 130;
-    const tipY = taut ? anchorY : anchorY + 12;
+  function drawBargeAndDestination() {
+    const bob = Math.sin(barge.bobPhase) * 3;
+
+    // Destination berth marker
+    ctx.save();
+    ctx.strokeStyle = barge.delivered ? "#7ef7cf" : "rgba(240, 180, 76, 0.7)";
+    ctx.fillStyle = barge.delivered
+      ? "rgba(126, 247, 207, 0.14)"
+      : "rgba(240, 180, 76, 0.08)";
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([7, 6]);
+    roundRect(ctx, barge.destX - barge.w / 2 - 6, barge.y - barge.h / 2 - 6, barge.w + 12, barge.h + 12, 12);
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = barge.delivered ? "#7ef7cf" : "#f0b44c";
+    ctx.font = "700 10px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(barge.delivered ? "SAFE BERTH" : "DESTINATION", barge.destX, barge.y - barge.h / 2 - 14);
+    ctx.restore();
+
+    // Heavy barge hull
+    ctx.save();
+    ctx.translate(barge.x, barge.y + bob);
+
+    ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+    roundRect(ctx, -barge.w / 2 + 4, -barge.h / 2 + 8, barge.w, barge.h, 12);
+    ctx.fill();
+
+    ctx.fillStyle = "#5c4028";
+    roundRect(ctx, -barge.w / 2, -barge.h / 2, barge.w, barge.h, 10);
+    ctx.fill();
+    ctx.strokeStyle = "#2b1c10";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Cargo crates on the barge
+    ctx.fillStyle = "#7f5b3a";
+    roundRect(ctx, -24, -38, 48, 30, 4);
+    ctx.fill();
+    ctx.stroke();
+    roundRect(ctx, -24, 6, 48, 30, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // Bow mooring ring
     ctx.fillStyle = "#c9d6df";
     ctx.beginPath();
-    ctx.moveTo(tipX + 16, tipY);
-    ctx.lineTo(tipX - 4, tipY - 7);
-    ctx.lineTo(tipX, tipY);
-    ctx.lineTo(tipX - 4, tipY + 7);
-    ctx.closePath();
+    ctx.arc(-barge.w / 2 + 4, 0, 5, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
+
     ctx.restore();
   }
 
@@ -699,6 +775,7 @@
     drawShipDeck();
     drawBridgeZone();
     drawHarpoonLine();
+    drawBargeAndDestination();
     drawCapstan();
     drawPolarityBlocks();
     drawPlayer();
