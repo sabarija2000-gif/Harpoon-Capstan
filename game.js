@@ -43,6 +43,8 @@
       lineProgress: 0,
       windRate: 0.24,
       anchorOffsetY: -36,
+      tension: 0,
+      snapped: false,
     },
     {
       id: "South Capstan",
@@ -58,6 +60,8 @@
       lineProgress: 0,
       windRate: 0.24,
       anchorOffsetY: 36,
+      tension: 0,
+      snapped: false,
     },
   ];
 
@@ -189,6 +193,9 @@
     if (!event.repeat && key === "r" && puzzleComplete) {
       resetPuzzle();
     }
+    if (!event.repeat && key === "q") {
+      quickRetether();
+    }
 
     keys.add(key);
   });
@@ -250,9 +257,13 @@
     capstans[0].lineProgress = 0;
     capstans[0].angle = 0;
     capstans[0].angularVelocity = 0;
+    capstans[0].tension = 0;
+    capstans[0].snapped = false;
     capstans[1].lineProgress = 0;
     capstans[1].angle = 0.4;
     capstans[1].angularVelocity = 0;
+    capstans[1].tension = 0;
+    capstans[1].snapped = false;
 
     bridge.slotA.blockId = null;
     bridge.slotB.blockId = null;
@@ -274,6 +285,27 @@
     barge.x = barge.startX;
     barge.y = 290;
     barge.delivered = false;
+  }
+
+  function quickRetether() {
+    // Reconnect any snapped cable immediately; otherwise swap/equalize tether tension.
+    let fixedAny = false;
+    for (const cap of capstans) {
+      if (cap.snapped) {
+        cap.snapped = false;
+        cap.tension = 0.15;
+        fixedAny = true;
+      }
+    }
+    if (!fixedAny) {
+      const avg = (capstans[0].tension + capstans[1].tension) / 2;
+      capstans[0].tension = avg * 0.5;
+      capstans[1].tension = avg * 0.5;
+      // Quickly reposition the deck anchor cleats slightly inward/outward to relieve stress.
+      const tempY = deckAnchors[0].y;
+      deckAnchors[0].y = deckAnchors[1].y;
+      deckAnchors[1].y = tempY;
+    }
   }
 
   function isNearMovingPlatform() {
@@ -474,10 +506,23 @@
 
       const deltaAngle = cap.angularVelocity * dt;
       cap.angle += deltaAngle;
-      cap.lineProgress = Math.max(
-        0,
-        Math.min(1, cap.lineProgress + (deltaAngle / (Math.PI * 2)) * cap.windRate * 3.2)
-      );
+      if (!cap.snapped) {
+        cap.lineProgress = Math.max(
+          0,
+          Math.min(1, cap.lineProgress + (deltaAngle / (Math.PI * 2)) * cap.windRate * 3.2)
+        );
+      }
+
+      // Tension builds faster during strong gusts when the timed chain is not locked.
+      if (!cap.snapped) {
+        const gustStress = cloudCurrent.gustActive && !timedChain.active ? 0.28 : -0.14;
+        const windingStress = Math.abs(cap.angularVelocity) > 0.2 ? 0.1 : -0.18;
+        cap.tension = Math.max(0, Math.min(1, cap.tension + (gustStress + windingStress) * dt));
+        if (cap.tension >= 1) {
+          cap.snapped = true;
+          cap.lineProgress = Math.max(0, cap.lineProgress - 0.3);
+        }
+      }
 
       // Move player along with the grabbed bar tip.
       const tip = getBarTip(cap, player.grabbedBarIndex);
@@ -821,11 +866,20 @@
     for (let i = 0; i < capstans.length; i++) {
       const cap = capstans[i];
       const cleat = deckAnchors[i];
-      const taut = cap.lineProgress > 0.05;
+      const taut = !cap.snapped && cap.lineProgress > 0.05;
       const attachX = barge.x - barge.w / 2 + 4;
       const attachY = barge.y + cap.anchorOffsetY + bob;
 
-      ctx.strokeStyle = taut ? "#e6d2a2" : "#b89f6d";
+      if (cap.snapped) {
+        ctx.strokeStyle = "#ff6b6b";
+        ctx.setLineDash([6, 6]);
+      } else if (cap.tension > 0.65) {
+        ctx.strokeStyle = "#ffae6b";
+        ctx.setLineDash([]);
+      } else {
+        ctx.strokeStyle = taut ? "#e6d2a2" : "#b89f6d";
+        ctx.setLineDash([]);
+      }
       ctx.lineWidth = 3.5;
       ctx.beginPath();
       ctx.moveTo(cap.x + cap.drumRadius - 2, cap.y);
@@ -833,9 +887,10 @@
       if (taut) {
         ctx.lineTo(attachX, attachY);
       } else {
-        ctx.quadraticCurveTo((cleat.x + attachX) / 2, cleat.y + 16, attachX, attachY);
+        ctx.quadraticCurveTo((cleat.x + attachX) / 2, cleat.y + (cap.snapped ? 32 : 16), attachX, attachY);
       }
       ctx.stroke();
+      ctx.setLineDash([]);
 
       // Deck anchor cleat
       ctx.fillStyle = "#3a454d";
