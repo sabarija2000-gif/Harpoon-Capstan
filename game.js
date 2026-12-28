@@ -5,6 +5,7 @@
   const modePill = document.getElementById("mode-pill");
   const linePill = document.getElementById("line-pill");
   const bridgePill = document.getElementById("bridge-pill");
+  const currentPill = document.getElementById("current-pill");
   const bargePill = document.getElementById("barge-pill");
   const promptEl = document.getElementById("interaction-prompt");
 
@@ -99,6 +100,30 @@
     delivered: false,
     bobPhase: 0,
   };
+
+  // Changing cloud currents that push the barge and drift across the sky/water.
+  const currentDirections = [
+    { name: "East", arrow: "→", vx: 1, vy: 0 },
+    { name: "South-East", arrow: "↘", vx: 0.7, vy: 0.7 },
+    { name: "North", arrow: "↑", vx: 0, vy: -1 },
+    { name: "West", arrow: "←", vx: -1, vy: 0 },
+    { name: "South", arrow: "↓", vx: 0, vy: 1 },
+  ];
+  const cloudCurrent = {
+    index: 0,
+    timer: 0,
+    interval: 7,
+    strength: 38,
+    vx: 1,
+    vy: 0,
+  };
+  const clouds = Array.from({ length: 10 }, (_, i) => ({
+    x: (i * 110) % canvas.width,
+    y: 45 + ((i * 73) % (canvas.height - 90)),
+    w: 90 + (i % 3) * 35,
+    h: 22 + (i % 2) * 10,
+    speed: 0.75 + (i % 4) * 0.2,
+  }));
 
   const keys = new Set();
   let time = 0;
@@ -383,13 +408,43 @@
     bridge.pulse += dt * 4;
     barge.bobPhase += dt * 2.2;
 
-    // Smoothly haul the heavy barge based on the combined progress of both capstan lines.
+    // Advance changing cloud currents every few seconds.
+    cloudCurrent.timer += dt;
+    if (cloudCurrent.timer >= cloudCurrent.interval) {
+      cloudCurrent.timer = 0;
+      cloudCurrent.index = (cloudCurrent.index + 1) % currentDirections.length;
+    }
+    const targetDir = currentDirections[cloudCurrent.index];
+    cloudCurrent.vx += (targetDir.vx - cloudCurrent.vx) * Math.min(1, dt * 1.8);
+    cloudCurrent.vy += (targetDir.vy - cloudCurrent.vy) * Math.min(1, dt * 1.8);
+
+    // Drift cloud streaks across the canvas in the current direction.
+    for (const c of clouds) {
+      c.x += cloudCurrent.vx * cloudCurrent.strength * 1.6 * c.speed * dt;
+      c.y += cloudCurrent.vy * cloudCurrent.strength * 1.6 * c.speed * dt;
+      if (c.x > WORLD.width + c.w) c.x = -c.w;
+      if (c.x < -c.w) c.x = WORLD.width + c.w;
+      if (c.y > WORLD.height + c.h) c.y = -c.h;
+      if (c.y < -c.h) c.y = WORLD.height + c.h;
+    }
+
+    // Smoothly haul the heavy barge based on the combined progress of both capstan lines,
+    // while cloud currents apply gentle horizontal drag and vertical drift.
     const avgProgress = (capstans[0].lineProgress + capstans[1].lineProgress) / 2;
-    const targetBargeX = barge.startX + (barge.destX - barge.startX) * avgProgress;
+    const bridgeStability = bridge.state === "formed" ? 0.35 : 1.0;
+    const driftX = cloudCurrent.vx * 18 * bridgeStability;
+    const targetBargeX =
+      barge.startX + (barge.destX - barge.startX) * avgProgress + (barge.delivered ? 0 : driftX);
     const haulResponsiveness = bridge.state === "formed" ? 2.4 : 1.3;
     barge.x += (targetBargeX - barge.x) * Math.min(1, dt * haulResponsiveness);
 
-    if (!barge.delivered && avgProgress >= 0.96 && Math.abs(barge.x - barge.destX) < 10) {
+    if (!barge.delivered) {
+      const targetBargeY = 290 + cloudCurrent.vy * 42 * bridgeStability;
+      barge.y += (targetBargeY - barge.y) * Math.min(1, dt * 1.2);
+      barge.y = Math.max(120, Math.min(WORLD.height - 120, barge.y));
+    }
+
+    if (!barge.delivered && avgProgress >= 0.96 && Math.abs(barge.x - barge.destX) < 18) {
       barge.delivered = true;
     }
 
@@ -409,6 +464,9 @@
     } else {
       bridgePill.innerHTML = `Bridge: <strong>Inactive</strong>`;
     }
+
+    const dir = currentDirections[cloudCurrent.index];
+    currentPill.innerHTML = `Current: <strong>${dir.arrow} ${dir.name}</strong>`;
 
     if (barge.delivered) {
       bargePill.innerHTML = `Barge: <strong style="color:#7ef7cf">Delivered!</strong>`;
@@ -846,6 +904,16 @@
     }
   }
 
+  function drawClouds() {
+    ctx.save();
+    for (const c of clouds) {
+      ctx.fillStyle = "rgba(215, 240, 255, 0.1)";
+      roundRect(ctx, c.x, c.y, c.w, c.h, c.h / 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   function render() {
     drawWater();
     drawShipDeck();
@@ -855,6 +923,7 @@
     drawCapstan();
     drawPolarityBlocks();
     drawPlayer();
+    drawClouds();
   }
 
   function loop(now) {
