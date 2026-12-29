@@ -853,8 +853,11 @@
       victoryOverlay.hidden = false;
     }
 
+    const isRoyal = barge.number === barge.total;
     if (barge.delivered) {
-      bargePill.innerHTML = `Barges: <strong style="color:#7ef7cf">${barge.total}/${barge.total} Delivered!</strong>`;
+      bargePill.innerHTML = `Barges: <strong style="color:#7ef7cf">Royal Barge Delivered!</strong>`;
+    } else if (isRoyal) {
+      bargePill.innerHTML = `Royal Barge: <strong style="color:#f0b44c">${avgPct > 5 ? `Hauling (${avgPct}%)` : "Waiting"}</strong>`;
     } else if (avgPct > 5) {
       bargePill.innerHTML = `Barge ${barge.number}/${barge.total}: <strong>Hauling (${avgPct}%)</strong>`;
     } else {
@@ -1031,29 +1034,46 @@
     ctx.fillText(barge.delivered ? "SAFE BERTH" : "DESTINATION", barge.destX, barge.y - barge.h / 2 - 14);
     ctx.restore();
 
-    // Heavy barge hull
+    // Heavy barge hull (final barge is the larger, gilded Royal Barge)
+    const isRoyal = barge.number === barge.total;
+    const drawW = isRoyal ? barge.w + 18 : barge.w;
+    const drawH = isRoyal ? barge.h + 26 : barge.h;
     ctx.save();
     ctx.translate(barge.x, barge.y + bob);
 
     ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
-    roundRect(ctx, -barge.w / 2 + 4, -barge.h / 2 + 8, barge.w, barge.h, 12);
+    roundRect(ctx, -drawW / 2 + 4, -drawH / 2 + 8, drawW, drawH, 12);
     ctx.fill();
 
-    ctx.fillStyle = "#5c4028";
-    roundRect(ctx, -barge.w / 2, -barge.h / 2, barge.w, barge.h, 10);
+    ctx.fillStyle = isRoyal ? "#6b232b" : "#5c4028";
+    roundRect(ctx, -drawW / 2, -drawH / 2, drawW, drawH, 10);
     ctx.fill();
-    ctx.strokeStyle = "#2b1c10";
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = isRoyal ? "#f0b44c" : "#2b1c10";
+    ctx.lineWidth = isRoyal ? 3.5 : 3;
     ctx.stroke();
 
-    // Cargo crates on the barge
-    ctx.fillStyle = "#7f5b3a";
-    roundRect(ctx, -24, -38, 48, 30, 4);
-    ctx.fill();
-    ctx.stroke();
-    roundRect(ctx, -24, 6, 48, 30, 4);
-    ctx.fill();
-    ctx.stroke();
+    // Cargo crates or Royal Pavilion canopy
+    if (isRoyal) {
+      ctx.fillStyle = "#9c2f3a";
+      roundRect(ctx, -28, -44, 56, 88, 6);
+      ctx.fill();
+      ctx.strokeStyle = "#ffd480";
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      ctx.fillStyle = "#f0b44c";
+      ctx.font = "700 10px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("ROYAL", 0, 4);
+    } else {
+      ctx.fillStyle = "#7f5b3a";
+      roundRect(ctx, -24, -38, 48, 30, 4);
+      ctx.fill();
+      ctx.stroke();
+      roundRect(ctx, -24, 6, 48, 30, 4);
+      ctx.fill();
+      ctx.stroke();
+    }
 
     // Three bow mooring rings (north, center & south anchor points)
     ctx.fillStyle = "#c9d6df";
