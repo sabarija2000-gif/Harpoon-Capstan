@@ -103,10 +103,14 @@
     carryingBlockId: null,
   };
 
-  // Paired bridge anchor slots spanning a narrow deck channel near the bow.
+  // Paired moving bridge anchor slots spanning a narrow deck channel near the bow.
   const bridge = {
     slotA: { x: 650, y: 175, radius: 26, blockId: null },
     slotB: { x: 750, y: 175, radius: 26, blockId: null },
+    baseY: 175,
+    moveRange: 48,
+    moveSpeed: 1.35,
+    movePhase: 0,
     state: "inactive", // "inactive" | "formed" | "repelled"
     pulse: 0,
   };
@@ -626,6 +630,14 @@
     }
 
     bridge.pulse += dt * 4;
+    bridge.movePhase += dt * bridge.moveSpeed;
+    const bridgeY = bridge.baseY + Math.sin(bridge.movePhase) * bridge.moveRange;
+    bridge.slotA.y = bridgeY;
+    bridge.slotB.y = bridgeY;
+    for (const block of blocks) {
+      if (block.slot === "A") block.y = bridge.slotA.y;
+      if (block.slot === "B") block.y = bridge.slotB.y;
+    }
     barge.bobPhase += dt * 2.2;
 
     // Move platform vertically along its track and count down the timed chain connection.
