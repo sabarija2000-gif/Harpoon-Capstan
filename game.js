@@ -94,10 +94,12 @@
   };
 
   // Opposite-polarity blocks (+ / -) the player can pick up and place with F.
+  // Form a valid alternating chain across the bridge slots (+ - + - or - + - +).
   const blocks = [
     { id: "pos-1", polarity: "+", x: 265, y: 175, size: 32, slot: null },
     { id: "neg-1", polarity: "-", x: 265, y: 405, size: 32, slot: null },
     { id: "pos-2", polarity: "+", x: 345, y: 405, size: 32, slot: null },
+    { id: "neg-2", polarity: "-", x: 345, y: 175, size: 32, slot: null },
   ];
 
   // Heavy barge convoy hauled one by one from the right edge into the destination berth.
@@ -290,6 +292,9 @@
     blocks[2].x = 345;
     blocks[2].y = 405;
     blocks[2].slot = null;
+    blocks[3].x = 345;
+    blocks[3].y = 175;
+    blocks[3].slot = null;
 
     timedChain.active = false;
     timedChain.remaining = 0;
