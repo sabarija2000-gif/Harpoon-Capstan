@@ -32,34 +32,51 @@
     {
       id: "North Capstan",
       x: 470,
-      y: 205,
-      drumRadius: 24,
-      barLength: 60,
+      y: 175,
+      drumRadius: 22,
+      barLength: 54,
       barCount: 4,
-      interactRadius: 96,
+      interactRadius: 88,
       angle: 0,
       angularVelocity: 0,
       maxSpinSpeed: 1.9,
       lineProgress: 0,
       windRate: 0.24,
-      anchorOffsetY: -36,
+      anchorOffsetY: -40,
+      tension: 0,
+      snapped: false,
+    },
+    {
+      id: "Center Capstan",
+      x: 525,
+      y: 290,
+      drumRadius: 22,
+      barLength: 54,
+      barCount: 4,
+      interactRadius: 88,
+      angle: 0.2,
+      angularVelocity: 0,
+      maxSpinSpeed: 1.9,
+      lineProgress: 0,
+      windRate: 0.24,
+      anchorOffsetY: 0,
       tension: 0,
       snapped: false,
     },
     {
       id: "South Capstan",
       x: 470,
-      y: 375,
-      drumRadius: 24,
-      barLength: 60,
+      y: 405,
+      drumRadius: 22,
+      barLength: 54,
       barCount: 4,
-      interactRadius: 96,
+      interactRadius: 88,
       angle: 0.4,
       angularVelocity: 0,
       maxSpinSpeed: 1.9,
       lineProgress: 0,
       windRate: 0.24,
-      anchorOffsetY: 36,
+      anchorOffsetY: 40,
       tension: 0,
       snapped: false,
     },
@@ -67,8 +84,9 @@
 
   // Deck anchor cleats guiding each capstan line over the hull rail.
   const deckAnchors = [
-    { x: WORLD.deck.x + WORLD.deck.w - 6, y: 205, capstanIndex: 0 },
-    { x: WORLD.deck.x + WORLD.deck.w - 6, y: 375, capstanIndex: 1 },
+    { x: WORLD.deck.x + WORLD.deck.w - 6, y: 175, capstanIndex: 0 },
+    { x: WORLD.deck.x + WORLD.deck.w - 6, y: 290, capstanIndex: 1 },
+    { x: WORLD.deck.x + WORLD.deck.w - 6, y: 405, capstanIndex: 2 },
   ];
 
   const player = {
@@ -268,16 +286,15 @@
     player.activeCapstanIndex = -1;
     player.carryingBlockId = null;
 
-    capstans[0].lineProgress = 0;
+    for (const cap of capstans) {
+      cap.lineProgress = 0;
+      cap.angularVelocity = 0;
+      cap.tension = 0;
+      cap.snapped = false;
+    }
     capstans[0].angle = 0;
-    capstans[0].angularVelocity = 0;
-    capstans[0].tension = 0;
-    capstans[0].snapped = false;
-    capstans[1].lineProgress = 0;
-    capstans[1].angle = 0.4;
-    capstans[1].angularVelocity = 0;
-    capstans[1].tension = 0;
-    capstans[1].snapped = false;
+    capstans[1].angle = 0.2;
+    capstans[2].angle = 0.4;
 
     bridge.slotA.blockId = null;
     bridge.slotB.blockId = null;
@@ -526,10 +543,18 @@
       const deltaAngle = cap.angularVelocity * dt;
       cap.angle += deltaAngle;
       if (!cap.snapped) {
-        cap.lineProgress = Math.max(
-          0,
-          Math.min(1, cap.lineProgress + (deltaAngle / (Math.PI * 2)) * cap.windRate * 3.2)
-        );
+        const gain = (deltaAngle / (Math.PI * 2)) * cap.windRate * 3.2;
+        cap.lineProgress = Math.max(0, Math.min(1, cap.lineProgress + gain));
+
+        // When the timed chain interconnects all stations, winding one assists the others.
+        if (timedChain.active) {
+          for (const other of capstans) {
+            if (other !== cap && !other.snapped) {
+              other.lineProgress = Math.max(0, Math.min(1, other.lineProgress + gain * 0.2));
+              other.angle += deltaAngle * 0.25;
+            }
+          }
+        }
       }
 
       // Tension builds faster during strong gusts when the timed chain is not locked.
@@ -699,9 +724,10 @@
       obs.y = Math.max(minY, Math.min(maxY, obs.y));
     }
 
-    // Smoothly haul the heavy barge based on the combined progress of both capstan lines,
+    // Smoothly haul the heavy barge based on the combined progress of all 3 capstan lines,
     // while cloud currents apply gentle horizontal drag and vertical drift.
-    const avgProgress = (capstans[0].lineProgress + capstans[1].lineProgress) / 2;
+    const avgProgress =
+      (capstans[0].lineProgress + capstans[1].lineProgress + capstans[2].lineProgress) / 3;
     const bridgeStability = (bridge.state === "formed" ? 0.35 : 1.0) * (timedChain.active ? 0.5 : 1.0);
     const driftX = cloudCurrent.vx * 18 * bridgeStability;
     const targetBargeX =
@@ -761,8 +787,9 @@
   function updateHud() {
     const pctA = Math.round(capstans[0].lineProgress * 100);
     const pctB = Math.round(capstans[1].lineProgress * 100);
-    const avgPct = Math.round((pctA + pctB) / 2);
-    linePill.innerHTML = `Lines: <strong>${pctA}% / ${pctB}%</strong>`;
+    const pctC = Math.round(capstans[2].lineProgress * 100);
+    const avgPct = Math.round((pctA + pctB + pctC) / 3);
+    linePill.innerHTML = `Lines: <strong>${pctA}% / ${pctB}% / ${pctC}%</strong>`;
 
     if (bridge.state === "formed") {
       bridgePill.innerHTML = `Bridge: <strong>Formed</strong>`;
@@ -783,17 +810,17 @@
       chainPill.innerHTML = `Chain: <strong>Open</strong>`;
     }
 
-    const bothWound = capstans[0].lineProgress >= 0.95 && capstans[1].lineProgress >= 0.95;
+    const allWound = capstans.every((c) => c.lineProgress >= 0.95);
     const bridgeDone = bridge.state === "formed";
     const chainDone = chainEverConnected;
     const bargeDone = barge.delivered;
 
     setStep(stepBridgeEl, bridgeDone, "Pair + / − bridge");
     setStep(stepChainEl, chainDone, "Connect timed chain");
-    setStep(stepCapstansEl, bothWound, "Wind both capstans");
+    setStep(stepCapstansEl, allWound, "Wind all 3 capstans");
     setStep(stepBargeEl, bargeDone, "Deliver barge");
 
-    if (!puzzleComplete && bridgeDone && chainDone && bothWound && bargeDone) {
+    if (!puzzleComplete && bridgeDone && chainDone && allWound && bargeDone) {
       puzzleComplete = true;
       victoryOverlay.hidden = false;
     }
@@ -1000,9 +1027,9 @@
     ctx.fill();
     ctx.stroke();
 
-    // Two bow mooring rings (north & south anchor points)
+    // Three bow mooring rings (north, center & south anchor points)
     ctx.fillStyle = "#c9d6df";
-    for (const offsetY of [-36, 36]) {
+    for (const offsetY of [-40, 0, 40]) {
       ctx.beginPath();
       ctx.arc(-barge.w / 2 + 4, offsetY, 5, 0, Math.PI * 2);
       ctx.fill();
