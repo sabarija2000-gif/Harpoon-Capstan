@@ -148,6 +148,14 @@
   let lightningAlpha = 0;
   let lightningTimer = 5;
 
+  // Giant sky-whale gliding past the cloud dock, creating a wake current.
+  const skyWhale = {
+    x: -180,
+    y: 72,
+    speed: 44,
+    phase: 0,
+  };
+
   // Changing cloud currents that push the barge and drift across the sky/water.
   const currentDirections = [
     { name: "East", arrow: "→", vx: 1, vy: 0 },
@@ -770,6 +778,14 @@
       lightningTimer = 4.5 + Math.random() * 4.5;
     }
     lightningAlpha = Math.max(0, lightningAlpha - dt * 1.4);
+
+    // Glide the sky-whale along the upper cloud dock and loop back around.
+    skyWhale.phase += dt * 2.2;
+    skyWhale.x += skyWhale.speed * dt;
+    if (skyWhale.x > WORLD.width + 200) {
+      skyWhale.x = -200;
+      skyWhale.y = skyWhale.y < 290 ? WORLD.height - 62 : 68;
+    }
 
     if (!barge.delivered && avgProgress >= 0.96 && Math.abs(barge.x - barge.destX) < 18) {
       if (barge.number < barge.total) {
@@ -1437,8 +1453,49 @@
     ctx.restore();
   }
 
+  function drawSkyWhale() {
+    const wy = skyWhale.y + Math.sin(skyWhale.phase) * 8;
+    ctx.save();
+    ctx.translate(skyWhale.x, wy);
+
+    // Soft wake aura
+    ctx.fillStyle = "rgba(126, 247, 207, 0.08)";
+    ctx.beginPath();
+    ctx.ellipse(-20, 0, 110, 34, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Whale body silhouette
+    ctx.fillStyle = "rgba(38, 66, 92, 0.72)";
+    ctx.strokeStyle = "rgba(155, 215, 240, 0.55)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 68, 22, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Tail fluke
+    const tailWag = Math.sin(skyWhale.phase * 1.5) * 6;
+    ctx.beginPath();
+    ctx.moveTo(-64, 0);
+    ctx.lineTo(-96, -16 + tailWag);
+    ctx.lineTo(-88, 0 + tailWag * 0.5);
+    ctx.lineTo(-96, 16 + tailWag);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Glowing eye
+    ctx.fillStyle = "#7ef7cf";
+    ctx.beginPath();
+    ctx.arc(46, -5, 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
   function render() {
     drawWater();
+    drawSkyWhale();
     drawShipDeck();
     drawUnstablePlatforms();
     drawMovingPlatformAndChain();
